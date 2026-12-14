@@ -5475,7 +5475,7 @@ var qrcode = function() {
               '<div class="cmd-label">Descrição</div>' +
               '<div class="cmd-prio">● Prioridade: ' + esc(MAINT_PRIORITY_LABEL[req.priority] || req.priority) + '<small>' + esc(req.code) + '</small></div>' +
               '<div class="cmd-equip"' + equipStyle + '>' + esc(req.equipment) + '</div>' +
-              '<div class="cmd-small"><b>Marca:</b> ' + (esc(req.brand) || "—") + ' &nbsp;·&nbsp; <b>Modelo:</b> ' + (esc(req.model) || "—") + '</div>' +
+              '<div class="cmd-small"><b>Marca:</b> ' + (esc(req.brand) || "—") + ' &nbsp;·&nbsp; <b>Modelo:</b> ' + (esc(req.model) || "—") + ' &nbsp;·&nbsp; <b>Unidade:</b> ' + esc(req.unit) + '</div>' +
               '<div class="cmd-text"' + probStyle + '><b>Problema:</b> ' + esc(req.problem) + '</div>' +
             '</div>' +
             '<div class="cmd-box cmd-row-b cmd-qr-box">' +
