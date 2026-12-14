@@ -719,32 +719,42 @@
   /* ---------- comanda impressa (A4 deitada) ---------- */
   @media print{
     #print-area.print-comanda{ padding:0; }
+    body.printing-comanda > *:not(#print-area){ display:none !important; }
+    body.printing-comanda{ background:#fff !important; }
     .cmd{
-      width:100%; height:188mm; border:0.7mm solid #000; display:flex; background:#fff;
+      width:100%; height:188mm; border:0.7mm solid #000; display:flex; flex-direction:column; background:#fff;
       font-family:Arial, Helvetica, sans-serif; color:#000; overflow:hidden;
       page-break-inside:avoid;
     }
-    .cmd-left{ width:36%; display:flex; flex-direction:column; border-right:0.7mm solid #000; }
-    .cmd-right{ width:64%; display:flex; flex-direction:column; }
-    .cmd-box{ padding:5mm 6mm; position:relative; }
-    .cmd-label{ font-size:11pt; font-weight:700; text-transform:uppercase; letter-spacing:.5pt; }
-    .cmd-code-box{ height:38%; border-bottom:0.7mm solid #000; }
-    .cmd-logo{ position:absolute; top:4mm; right:5mm; height:22mm; width:auto; }
-    .cmd-code{ font-family:"Courier New", monospace; font-size:30pt; font-weight:800; margin:6mm 0 4mm; letter-spacing:1pt; }
+    .cmd-box{ padding:4mm 6mm; position:relative; overflow:hidden; }
+    .cmd-label{ font-size:10.5pt; font-weight:700; text-transform:uppercase; letter-spacing:.5pt; }
+    /* faixa recortável (código do produto) */
+    .cmd-strip{ flex:0 0 auto; height:56mm; position:relative; padding:4mm 6mm 0; display:flex; flex-direction:column; }
+    .cmd-logo{ position:absolute; top:4mm; right:6mm; height:17mm; width:auto; }
+    .cmd-code{ font-family:"Courier New", monospace; font-size:58pt; font-weight:800; letter-spacing:2pt; text-align:center; flex:1; display:flex; align-items:center; justify-content:center; white-space:nowrap; }
+    .cmd-info{ display:flex; justify-content:space-between; font-size:11pt; padding:0 0 3mm; }
+    .cmd-cut{ position:relative; height:0; border-top:0.5mm dashed #000; margin:0; }
+    .cmd-cut-tag{ position:absolute; top:-3.1mm; left:8mm; background:#fff; padding:0 2mm; font-size:8pt; line-height:6mm; display:flex; align-items:center; gap:1.5mm; }
+    .cmd-cut-tag svg{ width:5mm; height:5mm; }
     .cmd-small{ font-size:10.5pt; line-height:1.5; }
-    .cmd-qr-box{ flex:1; text-align:center; }
-    .cmd-qr{ width:62mm; height:62mm; margin:4mm auto 2mm; }
+    /* corpo: 2 colunas x 2 linhas */
+    .cmd-body{ flex:1; display:flex; min-height:0; }
+    .cmd-col-l{ width:40%; display:flex; flex-direction:column; border-right:0.7mm solid #000; }
+    .cmd-col-r{ width:60%; display:flex; flex-direction:column; }
+    .cmd-row-t{ flex:46 1 0; min-height:0; border-bottom:0.7mm solid #000; }
+    .cmd-row-b{ flex:54 1 0; min-height:0; }
+    .cmd-prio{ position:absolute; top:4mm; right:6mm; font-size:13pt; font-weight:800; text-align:right; }
+    .cmd-prio small{ display:block; font-family:"Courier New", monospace; font-size:10pt; font-weight:700; margin-top:1mm; }
+    .cmd-equip{ font-size:17pt; font-weight:800; margin:3mm 0 1mm; padding-right:42mm; }
+    .cmd-text{ font-size:11.5pt; line-height:1.4; white-space:pre-wrap; word-break:break-word; margin-top:2mm; }
+    .cmd-qr-box{ display:flex; flex-direction:column; }
+    .cmd-qr-wrap{ display:flex; align-items:center; gap:6mm; flex:1; }
+    .cmd-qr{ width:50mm; height:50mm; flex:0 0 auto; }
     .cmd-qr svg{ width:100%; height:100%; }
-    .cmd-desc-box{ height:66%; border-bottom:0.7mm solid #000; }
-    .cmd-prio{ position:absolute; top:5mm; right:6mm; font-size:14pt; font-weight:800; }
-    .cmd-equip{ font-size:19pt; font-weight:800; margin:5mm 0 2mm; }
-    .cmd-text{ font-size:12.5pt; line-height:1.5; white-space:pre-wrap; word-break:break-word; margin-top:3mm; }
-    .cmd-bottom{ flex:1; display:flex; }
-    .cmd-parts{ width:50%; border-right:0.7mm solid #000; }
-    .cmd-notes{ width:50%; }
-    .cmd-lines{ margin-top:3mm; }
-    .cmd-lines div{ border-bottom:0.3mm solid #000; height:9mm; }
-    .cmd-foot{ position:absolute; bottom:3mm; left:6mm; right:6mm; font-size:8.5pt; color:#333; }
+    .cmd-logo-sm{ position:absolute; right:6mm; bottom:3mm; height:12mm; width:auto; }
+    .cmd-lines{ margin-top:2mm; }
+    .cmd-lines div{ border-bottom:0.3mm solid #000; height:8.5mm; }
+    .cmd-foot{ font-size:8.5pt; color:#333; margin-top:2mm; }
   }
 </style>
 </head>
@@ -5425,43 +5435,57 @@ var qrcode = function() {
       qrSvg = '<div style="font-size:9pt; word-break:break-all;">' + esc(url) + '</div>';
     }
     var lines = "";
-    for(var i = 0; i < 5; i++){ lines += "<div></div>"; }
+    for(var i = 0; i < 6; i++){ lines += "<div></div>"; }
     var partsLines = req.itemsSent ? '<div class="cmd-lines"><div></div><div></div></div>' : '<div class="cmd-lines"><div></div><div></div><div></div><div></div></div>';
+    // problema muito longo: reduz a fonte para caber no quadro
+    var plen = String(req.problem || "").length;
+    var probStyle = plen > 500 ? ' style="font-size:7.5pt; line-height:1.3;"' : plen > 380 ? ' style="font-size:8.5pt;"' : (plen > 240 ? ' style="font-size:9.5pt;"' : (plen > 140 ? ' style="font-size:10.5pt;"' : ""));
+    var elen = String(req.equipment || "").length;
+    var equipStyle = elen > 60 ? ' style="font-size:11pt;"' : (elen > 40 ? ' style="font-size:13pt;"' : (elen > 28 ? ' style="font-size:15pt;"' : ""));
+    var scissors = '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>';
+    var codeLen = String(req.code || "").length;
+    var codeStyle = codeLen > 11 ? ' style="font-size:' + Math.max(30, Math.floor(58 * 11 / codeLen)) + 'pt;"' : "";
     return '' +
       '<div class="cmd">' +
-        '<div class="cmd-left">' +
-          '<div class="cmd-box cmd-code-box">' +
-            '<img class="cmd-logo" src="' + COMANDA_LOGO_SRC + '" alt="">' +
-            '<div class="cmd-label">Código do produto</div>' +
-            '<div class="cmd-code">' + esc(req.code) + '</div>' +
-            '<div class="cmd-small"><b>Unidade:</b> ' + esc(req.unit) + '<br>' +
-              '<b>Solicitante:</b> ' + esc(req.requester) + '<br>' +
-              '<b>Data:</b> ' + fmtDateTime(req.createdAt) + '</div>' +
-          '</div>' +
-          '<div class="cmd-box cmd-qr-box">' +
-            '<div class="cmd-label">QR Code</div>' +
-            '<div class="cmd-qr">' + qrSvg + '</div>' +
-            '<div class="cmd-small">Escaneie para registrar a saída e a devolução<br>(assinatura da nutricionista e do motorista)</div>' +
-            '<div class="cmd-foot">Paulu\'s Restaurantes Empresariais</div>' +
+        '<div class="cmd-strip">' +
+          '<img class="cmd-logo" src="' + COMANDA_LOGO_SRC + '" alt="">' +
+          '<div class="cmd-label">Código do produto</div>' +
+          '<div class="cmd-code"' + codeStyle + '>' + esc(req.code) + '</div>' +
+          '<div class="cmd-info">' +
+            '<span><b>Unidade:</b> ' + esc(req.unit) + '</span>' +
+            '<span><b>Solicitante:</b> ' + esc(req.requester) + '</span>' +
+            '<span><b>Data:</b> ' + fmtDateTime(req.createdAt) + '</span>' +
           '</div>' +
         '</div>' +
-        '<div class="cmd-right">' +
-          '<div class="cmd-box cmd-desc-box">' +
-            '<div class="cmd-label">Descrição</div>' +
-            '<div class="cmd-prio">● Prioridade: ' + esc(MAINT_PRIORITY_LABEL[req.priority] || req.priority) + '</div>' +
-            '<div class="cmd-equip">' + esc(req.equipment) + '</div>' +
-            '<div class="cmd-small"><b>Marca:</b> ' + (esc(req.brand) || "—") + ' &nbsp;·&nbsp; <b>Modelo:</b> ' + (esc(req.model) || "—") + '</div>' +
-            '<div class="cmd-text"><b>Problema:</b> ' + esc(req.problem) + '</div>' +
-          '</div>' +
-          '<div class="cmd-bottom">' +
-            '<div class="cmd-box cmd-parts">' +
+        '<div class="cmd-cut"><div class="cmd-cut-tag">' + scissors + 'Recorte aqui e cole o código no equipamento</div></div>' +
+        '<div class="cmd-body">' +
+          '<div class="cmd-col-l">' +
+            '<div class="cmd-box cmd-row-t">' +
               '<div class="cmd-label">Peças / enviado junto</div>' +
               (req.itemsSent ? '<div class="cmd-text" style="font-size:11pt;">' + esc(req.itemsSent) + '</div>' : "") +
               partsLines +
             '</div>' +
-            '<div class="cmd-box cmd-notes">' +
+            '<div class="cmd-box cmd-row-b">' +
               '<div class="cmd-label">Anotações do técnico</div>' +
               '<div class="cmd-lines">' + lines + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="cmd-col-r">' +
+            '<div class="cmd-box cmd-row-t">' +
+              '<div class="cmd-label">Descrição</div>' +
+              '<div class="cmd-prio">● Prioridade: ' + esc(MAINT_PRIORITY_LABEL[req.priority] || req.priority) + '<small>' + esc(req.code) + '</small></div>' +
+              '<div class="cmd-equip"' + equipStyle + '>' + esc(req.equipment) + '</div>' +
+              '<div class="cmd-small"><b>Marca:</b> ' + (esc(req.brand) || "—") + ' &nbsp;·&nbsp; <b>Modelo:</b> ' + (esc(req.model) || "—") + '</div>' +
+              '<div class="cmd-text"' + probStyle + '><b>Problema:</b> ' + esc(req.problem) + '</div>' +
+            '</div>' +
+            '<div class="cmd-box cmd-row-b cmd-qr-box">' +
+              '<div class="cmd-label">QR Code</div>' +
+              '<div class="cmd-qr-wrap">' +
+                '<div class="cmd-qr">' + qrSvg + '</div>' +
+                '<div class="cmd-small">Escaneie para registrar a saída e a devolução<br>(assinatura da nutricionista e do motorista)' +
+                  '<div class="cmd-foot">Paulu\'s Restaurantes Empresariais</div></div>' +
+              '</div>' +
+              '<img class="cmd-logo-sm" src="' + COMANDA_LOGO_SRC + '" alt="">' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -5472,11 +5496,13 @@ var qrcode = function() {
     var st = $("dyn-page-style");
     if(st && st.parentNode){ st.parentNode.removeChild(st); }
     $("print-area").className = "";
+    document.body.classList.remove("printing-comanda");
   }
   function printComanda(req){
     resetPrintArea();
     $("print-area").innerHTML = buildComandaHtml(req);
     $("print-area").className = "print-comanda";
+    document.body.classList.add("printing-comanda");
     var st = document.createElement("style");
     st.id = "dyn-page-style";
     st.textContent = "@page{ size:A4 landscape; margin:8mm; }";
