@@ -712,6 +712,9 @@
   .prio-opt b{ display:block; font-size:15.5px; }
   .prio-opt small{ display:block; font-size:13.5px; color:var(--ink-secondary); margin-top:2px; }
   .prio-urgente b{ color:#c62828; } .prio-alta b{ color:#c25100; } .prio-normal b{ color:#1f7a42; }
+  .type-opt.sel{ border-color:var(--brand); background:var(--brand-light); }
+  .badge-type-unidade{ background:#e8f0fe; color:#1a4fa3; }
+  .badge-type-oficina{ background:var(--brand-tint); color:var(--brand-dark); }
   .prio-urgente.sel{ border-color:#c62828; background:#fff3f3; }
   .prio-alta.sel{ border-color:#d4600a; background:#fff7ef; }
   .prio-normal.sel{ border-color:#2e9b5a; background:#f2fbf5; }
@@ -995,6 +998,7 @@
           O recurso ainda não foi ativado no banco de dados. Rode o arquivo <b>supabase_update_consertos.sql</b> no SQL Editor do Supabase e recarregue a página.
         </div>
         <button class="btn-primary" id="btn-maint-links" style="margin-bottom:16px;">🔗 Links das unidades</button>
+        <div class="filter-row" id="maint-type-filters"></div>
         <div class="filter-row" id="maint-filters"></div>
         <div id="maint-list"></div>
       </div>
@@ -1031,6 +1035,13 @@
         <label for="rq-requester">Seu nome *</label>
         <input type="text" id="rq-requester" placeholder="Quem está solicitando" autocomplete="name">
       </div>
+      <div style="margin-bottom:14px;">
+        <div style="font-size:14px; font-weight:700; margin-bottom:6px; color:var(--ink-secondary);">Onde será feito o conserto? *</div>
+        <div id="rq-type-list">
+          <label class="prio-opt type-opt"><input type="radio" name="rq-type" value="unidade"><span><b>Manutenção na unidade</b><small>Não tem como enviar o equipamento. O técnico vai até a unidade em uma data combinada.</small></span></label>
+          <label class="prio-opt type-opt"><input type="radio" name="rq-type" value="oficina"><span><b>Manutenção na Oficina Paulu's</b><small>O equipamento será enviado. Você imprime a comanda e a nutricionista e o motorista assinam na saída e na devolução.</small></span></label>
+        </div>
+      </div>
       <div class="field">
         <label for="rq-equipment">Nome do equipamento *</label>
         <input type="text" id="rq-equipment" placeholder="Ex: Ralador, Batedeira, Fritadeira" autocomplete="off">
@@ -1051,7 +1062,7 @@
           <input type="text" id="rq-model" placeholder="Se souber">
         </div>
       </div>
-      <div class="field">
+      <div class="field" id="rq-items-field">
         <label for="rq-items">O que está sendo enviado junto?</label>
         <textarea id="rq-items" placeholder="Ex: cabo de força, tampa, 2 facas, base"></textarea>
         <div class="field-hint">Cabo, peças, acessórios... Se for só o equipamento, deixe em branco.</div>
@@ -1085,7 +1096,7 @@
       <div style="font-size:44px; margin-top:8px;">✅</div>
       <p style="font-weight:700; margin:6px 0 0;">Código do equipamento</p>
       <div class="big-code" id="req-done-code"></div>
-      <p style="color:var(--ink-secondary); font-size:15px;">Imprima a comanda e coloque junto ao equipamento. Quando ele for retirado, a nutricionista e o motorista assinam pelo QR Code da comanda.</p>
+      <p id="req-done-text" style="color:var(--ink-secondary); font-size:15px;">Imprima a comanda e coloque junto ao equipamento. Quando ele for retirado, a nutricionista e o motorista assinam pelo QR Code da comanda.</p>
       <button class="btn-primary" id="btn-req-done-print">🖨️ Imprimir comanda</button>
       <button class="btn-secondary" id="btn-req-done-another">+ Outra solicitação</button>
       <button class="btn-secondary" id="btn-req-done-home">Ver solicitações da unidade</button>
@@ -3481,6 +3492,7 @@ var qrcode = function() {
     maintRequests: [],
     maintMissing: false,
     maintFilter: "ativas",
+    maintType: "todos",
     adminPin: "1234",
     empTab: "pending",
     adminFilter: "all",
@@ -4531,7 +4543,9 @@ var qrcode = function() {
         openConfirm({
           title: "Concluir tarefa?",
           message: linkedReq
-            ? "O equipamento " + linkedReq.code + " será marcado como RECEBIDO e pronto para voltar para a unidade. O administrador poderá ver o relatório."
+            ? (isOnSite(linkedReq)
+                ? "O conserto " + linkedReq.code + " será marcado como CONCLUÍDO e a unidade será avisada. O administrador poderá ver o relatório."
+                : "O equipamento " + linkedReq.code + " será marcado como RECEBIDO e pronto para voltar para a unidade. O administrador poderá ver o relatório.")
             : "Depois de concluída, a tarefa vai para a aba \"Concluídas\" e o administrador poderá ver o relatório.",
           okLabel: "Sim, concluir",
           onConfirm: async function(){
@@ -4543,7 +4557,8 @@ var qrcode = function() {
             });
             if(ok && linkedReq){
               var mpatch = { received_at: nowISO() };
-              if(linkedReq.status === "em_manutencao"){ mpatch.status = "pronto"; }
+              if(isOnSite(linkedReq)){ mpatch.status = "finalizada"; mpatch.returned_at = nowISO(); }
+              else if(linkedReq.status === "em_manutencao"){ mpatch.status = "pronto"; }
               var mok = await updateMaintRemote(linkedReq.id, mpatch);
               if(!mok){ showToast("Tarefa concluída, mas não foi possível avisar a unidade"); }
             }
@@ -4579,6 +4594,15 @@ var qrcode = function() {
     if(!box) return;
     var r = maintRequestForTask(t.id);
     if(!r){ box.innerHTML = ""; return; }
+    if(isOnSite(r)){
+      box.innerHTML = '<div class="detail-card" style="border:2px solid var(--brand);">' +
+        '<h3>🏠 Conserto na unidade</h3>' +
+        '<div style="font-size:15px; margin-bottom:10px;"><b class="req-code">' + esc(r.code) + '</b> · ' + esc(r.equipment) +
+          '<br><span style="color:var(--muted); font-size:13.5px;">Unidade ' + esc(r.unit) + ' · pedido de ' + esc(r.requester) + '</span></div>' +
+        '<p style="margin:0; font-size:14.5px; color:var(--ink-secondary);">O equipamento fica na unidade. Quando terminar o conserto, é só tocar em <b>Concluir Tarefa</b> aqui embaixo. Isso avisa a unidade.</p>' +
+        '</div>';
+      return;
+    }
     var html = '<div class="detail-card" style="border:2px solid var(--brand);">' +
       '<h3>🔧 Equipamento em conserto</h3>' +
       '<div style="font-size:15px; margin-bottom:12px;"><b class="req-code">' + esc(r.code) + '</b> · ' + esc(r.equipment) +
@@ -5366,10 +5390,36 @@ var qrcode = function() {
       expectedDate: r.expected_date || "", adminNotes: r.admin_notes || "",
       taskId: r.task_id || "", exitAt: r.exit_at || null, returnedAt: r.returned_at || null,
       returnNote: r.return_note || "", createdAt: r.created_at,
-      externalSentAt: r.external_sent_at || null, receivedAt: r.received_at || null
+      externalSentAt: r.external_sent_at || null, receivedAt: r.received_at || null,
+      serviceType: r.service_type === "unidade" ? "unidade" : "oficina"
     };
   }
 
+  var MAINT_TYPE_LABEL = { unidade: "Na unidade", oficina: "Oficina Paulu's" };
+  function isOnSite(r){ return !!r && r.serviceType === "unidade"; }
+  function fmtDay(ymd){
+    if(!ymd) return "";
+    var p = String(ymd).slice(0, 10).split("-");
+    return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(ymd);
+  }
+  // texto do status que a unidade enxerga
+  function maintUnitStatusText(r){
+    if(isOnSite(r)){
+      if(r.status === "finalizada") return "Concluída";
+      if(r.status === "cancelada") return "Cancelada";
+      return r.expectedDate ? "Agendada para " + fmtDay(r.expectedDate) : "Aguardando agendamento";
+    }
+    return MAINT_UNIT_STATUS_LABEL[r.status] || r.status;
+  }
+  // texto do status no painel do administrador
+  function maintAdminStatusText(r){
+    if(isOnSite(r)){
+      if(r.status === "finalizada") return "Concluída";
+      if(r.status === "cancelada") return "Cancelada";
+      return r.expectedDate ? "Agendada · " + fmtDay(r.expectedDate) : "Aguardando agendamento";
+    }
+    return MAINT_STATUS_LABEL[r.status] || r.status;
+  }
   function maintPriorityBadgeClass(p){
     return p === "urgente" ? "badge-pr-urgente" : p === "alta" ? "badge-pr-alta" : "badge-pr-normal";
   }
@@ -5551,15 +5601,16 @@ var qrcode = function() {
           '<div class="req-code">' + esc(r.code) + '</div>' +
           '<div class="req-name">' + esc(r.equipment) + '</div>' +
           '<div class="task-meta" style="margin-bottom:6px;">' +
-            '<span class="badge badge-st-' + r.status + '">' + esc(MAINT_UNIT_STATUS_LABEL[r.status] || r.status) + '</span>' +
+            '<span class="badge badge-st-' + r.status + '">' + esc(maintUnitStatusText(r)) + '</span>' +
             '<span class="badge ' + maintPriorityBadgeClass(r.priority) + '">' + esc(MAINT_PRIORITY_LABEL[r.priority] || "") + '</span>' +
+            '<span class="badge badge-type-' + r.serviceType + '">' + esc(MAINT_TYPE_LABEL[r.serviceType]) + '</span>' +
           '</div>' +
           '<div class="req-meta">Solicitado em ' + fmtDateTime(r.createdAt) + ' por ' + esc(r.requester) + '</div>' +
           (r.receivedAt && r.status === "pronto" ? '<div class="req-meta" style="color:var(--good); font-weight:700;">📥 Recebido da manutenção em ' + fmtDateTime(r.receivedAt) + ' — já pode voltar para a unidade</div>' : "") +
-          '<div class="req-actions">' +
+          (isOnSite(r) ? "" : '<div class="req-actions">' +
             '<button data-act="print" data-id="' + esc(r.id) + '">🖨️ Imprimir comanda</button>' +
             '<a href="' + esc(comandaUrl(r.id)) + '">✍️ Assinaturas</a>' +
-          '</div>' +
+          '</div>') +
         '</div>';
     }).join("");
     document.querySelectorAll('#req-list [data-act="print"]').forEach(function(btn){
@@ -5619,7 +5670,9 @@ var qrcode = function() {
     $("rq-items").value = "";
     $("rq-problem").value = "";
     document.querySelector('input[name="rq-prio"][value="media"]').checked = true;
+    document.querySelectorAll('input[name="rq-type"]').forEach(function(r){ r.checked = false; });
     syncPrioCards();
+    syncTypeCards();
     updateDupBox();
     showScreen("screen-req-form");
   }
@@ -5629,6 +5682,9 @@ var qrcode = function() {
     var requester = $("rq-requester").value.trim();
     var equipment = $("rq-equipment").value.trim();
     var problem = $("rq-problem").value.trim();
+    var typeEl = document.querySelector('input[name="rq-type"]:checked');
+    if(!typeEl){ showToast("Escolha onde será feito o conserto"); return; }
+    var serviceType = typeEl.value;
     if(!requester){ showToast("Escreva o seu nome"); return; }
     if(!equipment){ showToast("Escreva o nome do equipamento"); return; }
     if(!problem){ showToast("Descreva o problema"); return; }
@@ -5645,10 +5701,17 @@ var qrcode = function() {
       var row = {
         code: code, unit: unitMode.unit, requester_name: requester, equipment_name: equipment,
         brand: $("rq-brand").value.trim(), model: $("rq-model").value.trim(),
-        items_sent: $("rq-items").value.trim(), problem: problem,
-        priority: (document.querySelector('input[name="rq-prio"]:checked') || { value: "media" }).value, status: "nova"
+        items_sent: serviceType === "unidade" ? "" : $("rq-items").value.trim(), problem: problem,
+        priority: (document.querySelector('input[name="rq-prio"]:checked') || { value: "media" }).value, status: "nova",
+        service_type: serviceType
       };
       var res = await sb.from("maint_requests").insert([row]).select();
+      if(res.error && /service_type/i.test(String(res.error.message || "") + String(res.error.details || ""))){
+        // banco ainda sem a coluna nova
+        if(serviceType === "unidade"){ showToast("Falta atualizar o banco de dados. Avise o administrador."); return; }
+        delete row.service_type;
+        res = await sb.from("maint_requests").insert([row]).select();
+      }
       if(res.error){ throw res.error; }
       var created = mapMaintRow(res.data[0]);
       unitMode.requests.unshift(created);
@@ -5656,6 +5719,13 @@ var qrcode = function() {
       try{ localStorage.setItem("paulus_req_name", requester); }catch(e){}
       $("req-done-unit-sub").textContent = unitMode.unit;
       $("req-done-code").textContent = created.code;
+      if(isOnSite(created)){
+        $("req-done-text").textContent = "Pedido enviado! O responsável vai marcar a data da visita do técnico na sua unidade. Você acompanha a data na lista de solicitações.";
+        $("btn-req-done-print").classList.add("hidden");
+      } else {
+        $("req-done-text").textContent = "Imprima a comanda e coloque junto ao equipamento. Quando ele for retirado, a nutricionista e o motorista assinam pelo QR Code da comanda.";
+        $("btn-req-done-print").classList.remove("hidden");
+      }
       showScreen("screen-req-done");
     }catch(e){
       console.error(e);
@@ -5673,6 +5743,15 @@ var qrcode = function() {
   }
   document.querySelectorAll('input[name="rq-prio"]').forEach(function(r){ r.onchange = syncPrioCards; });
   syncPrioCards();
+  function syncTypeCards(){
+    document.querySelectorAll("#rq-type-list .prio-opt").forEach(function(l){
+      l.classList.toggle("sel", l.querySelector("input").checked);
+    });
+    var t = document.querySelector('input[name="rq-type"]:checked');
+    $("rq-items-field").classList.toggle("hidden", !!t && t.value === "unidade");
+  }
+  document.querySelectorAll('input[name="rq-type"]').forEach(function(r){ r.onchange = syncTypeCards; });
+  syncTypeCards();
   $("btn-req-new").onclick = openReqForm;
   $("btn-req-form-back").onclick = function(){ renderReqHome(); showScreen("screen-req-home"); };
   $("rq-equipment").oninput = updateDupBox;
@@ -5769,7 +5848,7 @@ var qrcode = function() {
 
     var html = '<div class="sign-card"><div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start; margin-bottom:10px;">' +
         '<div class="req-code" style="font-size:20px;">' + esc(req.code) + '</div>' +
-        '<span class="badge badge-st-' + req.status + '">' + esc(MAINT_STATUS_LABEL[req.status] || req.status) + '</span></div>' +
+        '<span class="badge badge-st-' + req.status + '">' + esc(isOnSite(req) ? maintUnitStatusText(req) : (MAINT_STATUS_LABEL[req.status] || req.status)) + '</span></div>' +
       '<dl class="info-grid">' +
         '<dt>Equipamento</dt><dd><b>' + esc(req.equipment) + '</b></dd>' +
         '<dt>Marca / modelo</dt><dd>' + (esc(req.brand) || "—") + ' / ' + (esc(req.model) || "—") + '</dd>' +
@@ -5780,7 +5859,11 @@ var qrcode = function() {
       '</dl></div>';
 
     var formPhase = "";
-    if(req.status === "nova"){
+    if(isOnSite(req)){
+      html += '<div class="sign-card" style="text-align:center;"><p style="margin:0 0 6px; font-weight:700;">Manutenção na unidade</p>' +
+        '<p style="margin:0; color:var(--ink-secondary);">Esta solicitação não precisa de assinatura de saída nem de devolução. ' +
+        (req.status === "finalizada" ? "O conserto já foi concluído." : (req.expectedDate ? "Visita do técnico agendada para " + fmtDay(req.expectedDate) + "." : "Aguardando o administrador marcar a data da visita.")) + '</p></div>';
+    } else if(req.status === "nova"){
       formPhase = "saida";
       html += signFormHtml("saida");
     } else if(req.status === "em_manutencao" || req.status === "pronto"){
@@ -5891,7 +5974,20 @@ var qrcode = function() {
 
   function renderAdminConsertos(){
     $("maint-missing").classList.toggle("hidden", !state.maintMissing);
-    var scoped = state.maintRequests.filter(function(r){ return adminUnitMatch(r.unit); });
+    var unitScoped = state.maintRequests.filter(function(r){ return adminUnitMatch(r.unit); });
+    var TYPE_FILTERS = [
+      { key: "todos", label: "Todas as manutenções" },
+      { key: "unidade", label: "🏠 Na unidade" },
+      { key: "oficina", label: "🔧 Oficina Paulu's" }
+    ];
+    $("maint-type-filters").innerHTML = TYPE_FILTERS.map(function(f){
+      var n = unitScoped.filter(function(r){ return f.key === "todos" || r.serviceType === f.key; }).length;
+      return '<button class="filter-chip ' + (state.maintType === f.key ? "active" : "") + '" data-key="' + f.key + '">' + f.label + ' (' + n + ')</button>';
+    }).join("");
+    document.querySelectorAll("#maint-type-filters .filter-chip").forEach(function(chip){
+      chip.onclick = function(){ state.maintType = chip.getAttribute("data-key"); renderAdminConsertos(); };
+    });
+    var scoped = unitScoped.filter(function(r){ return state.maintType === "todos" || r.serviceType === state.maintType; });
     $("maint-filters").innerHTML = MAINT_FILTERS.map(function(f){
       var n = scoped.filter(function(r){ return f.test(r.status); }).length;
       return '<button class="filter-chip ' + (state.maintFilter === f.key ? "active" : "") + '" data-key="' + f.key + '">' + f.label + ' (' + n + ')</button>';
@@ -5917,7 +6013,7 @@ var qrcode = function() {
     $("maint-list").innerHTML = list.map(function(r){
       var task = maintTaskInfo(r);
       var taskBadge = "";
-      if(r.destination === "interno" && r.taskId){
+      if((r.destination === "interno" || isOnSite(r)) && r.taskId){
         taskBadge = task
           ? (task.status === "completed" ? '<span class="badge badge-status-done">🔧 Técnico concluiu</span>' : '<span class="badge badge-status-pending">🔧 Com o técnico (pendente)</span>')
           : '<span class="badge badge-duedate">🔧 Tarefa do técnico</span>';
@@ -5926,23 +6022,25 @@ var qrcode = function() {
         '<div class="admin-task-row">' +
           '<div class="row-top">' +
             '<div><div class="req-code">' + esc(r.code) + '</div><p class="title">' + esc(r.equipment) + '</p></div>' +
-            '<span class="badge badge-st-' + r.status + '">' + esc(MAINT_STATUS_LABEL[r.status] || r.status) + '</span>' +
+            '<span class="badge badge-st-' + r.status + '">' + esc(maintAdminStatusText(r)) + '</span>' +
           '</div>' +
           '<div class="task-meta" style="margin:6px 0;">' +
             '<span class="badge badge-unit">📍 ' + esc(r.unit) + '</span>' +
+            '<span class="badge badge-type-' + r.serviceType + '">' + (isOnSite(r) ? "🏠 " : "🔧 ") + esc(MAINT_TYPE_LABEL[r.serviceType]) + '</span>' +
             '<span class="badge ' + maintPriorityBadgeClass(r.priority) + '">' + esc(MAINT_PRIORITY_LABEL[r.priority] || "") + '</span>' +
-            (r.destination ? '<span class="badge badge-dest">' + esc(MAINT_DEST_LABEL[r.destination]) + (r.destination === "externo" && r.supplier ? " · " + esc(r.supplier) : "") + '</span>' : '<span class="badge badge-equip-none">Destino não definido</span>') +
-            (r.destination === "externo" && r.externalSentAt ? '<span class="badge badge-st-em_manutencao">📤 Enviado em ' + fmtDate(r.externalSentAt) + '</span>' : "") +
-            (r.destination === "externo" && !r.externalSentAt && (r.status === "nova" || r.status === "em_manutencao") ? '<span class="badge badge-st-nova">⏳ Ainda não enviado</span>' : "") +
-            (r.receivedAt ? '<span class="badge badge-status-done">📥 Recebido em ' + fmtDate(r.receivedAt) + '</span>' : "") +
+            (isOnSite(r) ? (!r.expectedDate && r.status !== "finalizada" && r.status !== "cancelada" ? '<span class="badge badge-st-nova">📅 Definir a data da visita</span>' : "") : "") +
+            (isOnSite(r) ? "" : r.destination ? '<span class="badge badge-dest">' + esc(MAINT_DEST_LABEL[r.destination]) + (r.destination === "externo" && r.supplier ? " · " + esc(r.supplier) : "") + '</span>' : '<span class="badge badge-equip-none">Destino não definido</span>') +
+            (!isOnSite(r) && r.destination === "externo" && r.externalSentAt ? '<span class="badge badge-st-em_manutencao">📤 Enviado em ' + fmtDate(r.externalSentAt) + '</span>' : "") +
+            (!isOnSite(r) && r.destination === "externo" && !r.externalSentAt && (r.status === "nova" || r.status === "em_manutencao") ? '<span class="badge badge-st-nova">⏳ Ainda não enviado</span>' : "") +
+            (r.receivedAt && !isOnSite(r) ? '<span class="badge badge-status-done">📥 Recebido em ' + fmtDate(r.receivedAt) + '</span>' : "") +
             taskBadge +
           '</div>' +
           '<div style="font-size:14.5px; color:var(--ink-secondary);"><b>Problema:</b> ' + esc(r.problem) + '</div>' +
           '<div class="req-meta" style="margin:6px 0 0;">Solicitado por ' + esc(r.requester) + ' em ' + fmtDateTime(r.createdAt) + '</div>' +
           '<div class="admin-task-actions" style="flex-wrap:wrap;">' +
             '<button data-act="manage" data-id="' + esc(r.id) + '">✏️ Gerenciar</button>' +
-            '<button data-act="print" data-id="' + esc(r.id) + '">🖨️ Comanda</button>' +
-            (r.status === "em_manutencao" ? '<button data-act="ready" data-id="' + esc(r.id) + '">✅ Marcar pronto</button>' : "") +
+            (isOnSite(r) ? "" : '<button data-act="print" data-id="' + esc(r.id) + '">🖨️ Comanda</button>') +
+            (r.status === "em_manutencao" && !isOnSite(r) ? '<button data-act="ready" data-id="' + esc(r.id) + '">✅ Marcar pronto</button>' : "") +
           '</div>' +
         '</div>';
     }).join("");
@@ -6019,14 +6117,24 @@ var qrcode = function() {
       '</select><div class="field-hint" id="mr-prio-hint"></div></div>' +
 
       '<h3 class="sect">Andamento</h3>' +
+      '<div class="field"><label>Tipo de manutenção</label><select id="mr-type">' +
+        opt("unidade", "🏠 Manutenção na unidade (o técnico vai até lá)", r.serviceType) + opt("oficina", "🔧 Manutenção na Oficina Paulu's (envio do equipamento)", r.serviceType) +
+      '</select></div>' +
       '<div class="field-row">' +
         '<div class="field"><label>Situação</label><select id="mr-status">' +
           opt("nova", "Nova · aguardando saída", r.status) + opt("em_manutencao", "Em manutenção", r.status) +
           opt("pronto", "Pronto p/ devolução", r.status) + opt("finalizada", "Finalizada", r.status) + opt("cancelada", "Cancelada", r.status) +
         '</select></div>' +
-        '<div class="field"><label>Destino</label><select id="mr-dest">' +
+        '<div class="field" id="mr-dest-field"><label>Destino</label><select id="mr-dest">' +
           opt("", "— Ainda não definido —", r.destination) + opt("interno", "Nosso técnico", r.destination) + opt("externo", "Manutenção externa", r.destination) +
         '</select></div>' +
+      '</div>' +
+
+      '<div id="mr-box-onsite" class="hidden">' +
+        (r.taskId
+          ? '<div class="proto-note" style="margin:0 0 14px; background:var(--brand-light); border-color:var(--brand-tint); color:var(--brand-dark);">✔ A tarefa já está na lista do técnico. Se mudar a data abaixo, a tarefa muda de dia junto.</div>'
+          : '<div class="proto-note" style="margin:0 0 14px;">Escolha o dia da visita. Ao salvar, a tarefa é criada para o técnico nesse dia, na unidade <b>' + esc(r.unit) + '</b>.</div>') +
+        '<div class="field"><label>Data da visita do técnico</label><input type="date" id="mr-onsite-date" value="' + esc(String(r.expectedDate || "").slice(0, 10)) + '"></div>' +
       '</div>' +
 
       '<div id="mr-box-interno" class="hidden">' +
@@ -6056,9 +6164,11 @@ var qrcode = function() {
 
       '<div class="field"><label>Observações do administrador</label><textarea id="mr-notes" style="min-height:60px;">' + esc(r.adminNotes) + '</textarea></div>' +
 
+      '<div id="mr-box-comanda">' +
       '<h3 class="sect">Assinaturas e comanda</h3>' +
       '<div id="mr-sigs"><button class="btn-secondary" id="mr-load-sigs" style="margin-top:0;">Ver assinaturas registradas</button></div>' +
       '<div class="link-row" style="margin-top:12px;"><b>Link do QR Code desta comanda</b><input type="text" readonly id="mr-qrlink" value="' + esc(comandaUrl(r.id)) + '"><button id="mr-copy-qr">Copiar</button></div>' +
+      '</div>' +
 
       '<div class="modal-actions" style="margin-top:18px;">' +
         '<button class="btn-secondary" id="mr-cancel" style="margin-top:0;">Fechar</button>' +
@@ -6069,11 +6179,23 @@ var qrcode = function() {
     $("modal-root").innerHTML = html;
 
     function syncBoxes(){
+      var onsite = $("mr-type").value === "unidade";
       var d = $("mr-dest").value;
-      $("mr-box-interno").classList.toggle("hidden", d !== "interno");
-      $("mr-box-externo").classList.toggle("hidden", d !== "externo");
+      $("mr-dest-field").classList.toggle("hidden", onsite);
+      $("mr-box-onsite").classList.toggle("hidden", !onsite);
+      $("mr-box-comanda").classList.toggle("hidden", onsite);
+      $("mr-box-interno").classList.toggle("hidden", onsite || d !== "interno");
+      $("mr-box-externo").classList.toggle("hidden", onsite || d !== "externo");
+      var labels = onsite
+        ? { nova: "Aguardando agendamento", em_manutencao: "Agendada / em andamento", pronto: "Pronto p/ devolução (só Oficina)", finalizada: "Concluída", cancelada: "Cancelada" }
+        : { nova: "Nova · aguardando saída", em_manutencao: "Em manutenção", pronto: "Pronto p/ devolução", finalizada: "Finalizada", cancelada: "Cancelada" };
+      Array.prototype.forEach.call($("mr-status").options, function(o){ o.textContent = labels[o.value]; });
+      var pOpt = $("mr-status").querySelector('option[value="pronto"]');
+      if(pOpt){ pOpt.disabled = onsite; }
+      if(onsite && $("mr-status").value === "pronto"){ $("mr-status").value = "em_manutencao"; }
     }
     $("mr-dest").onchange = syncBoxes;
+    $("mr-type").onchange = syncBoxes;
     syncBoxes();
     function syncPrioHint(){ $("mr-prio-hint").textContent = MAINT_PRIORITY_CRITERIA[$("mr-priority").value] || ""; }
     $("mr-priority").onchange = syncPrioHint;
@@ -6122,7 +6244,9 @@ var qrcode = function() {
       if(!equip){ showToast("Informe o nome do equipamento"); return; }
       if(!requester){ showToast("Informe o solicitante"); return; }
       if(!problem){ showToast("Descreva o problema"); return; }
-      var dest = $("mr-dest").value;
+      var svcType = $("mr-type").value;
+      var onsite = svcType === "unidade";
+      var dest = onsite ? "interno" : $("mr-dest").value;
       var btn = $("mr-save");
       btn.disabled = true; btn.textContent = "Salvando...";
       try{
@@ -6137,15 +6261,43 @@ var qrcode = function() {
           supplier_contact: dest === "externo" ? $("mr-supcontact").value.trim() : r.supplierContact,
           quote_value: dest === "externo" ? $("mr-quote").value.trim() : r.quoteValue,
           expected_date: dest === "externo" ? ($("mr-expected").value || null) : (r.expectedDate || null),
-          admin_notes: $("mr-notes").value.trim()
+          admin_notes: $("mr-notes").value.trim(),
+          service_type: svcType
         };
-        if(dest === "externo"){
+        if(dest === "externo" && !onsite){
           var sentSel = $("mr-sent").value;
           if(sentSel === "sim"){ patch.external_sent_at = r.externalSentAt || nowISO(); }
           else { patch.external_sent_at = null; }
         }
 
-        var makeTask = dest === "interno" && !r.taskId && $("mr-make-task") && $("mr-make-task").checked;
+        var onsiteDate = onsite ? $("mr-onsite-date").value : "";
+        if(onsite){
+          patch.expected_date = onsiteDate || null;
+          patch.supplier = r.supplier; patch.supplier_contact = r.supplierContact; patch.quote_value = r.quoteValue;
+        }
+        var makeOnsiteTask = onsite && !r.taskId && !!onsiteDate && patch.status !== "finalizada" && patch.status !== "cancelada";
+        if(onsite && r.taskId && onsiteDate && onsiteDate !== String(r.expectedDate || "").slice(0, 10)){
+          var tupd = await sb.from("tasks").update({ due_date: onsiteDate, unit: unit }).eq("id", r.taskId);
+          if(tupd.error){ console.error(tupd.error); showToast("Erro ao mudar a data da tarefa do técnico"); btn.disabled = false; btn.textContent = "Salvar"; return; }
+          await addDailyUnitRemote(onsiteDate, unit, "admin");
+        }
+        if(makeOnsiteTask){
+          var odesc = "Manutenção NA UNIDADE " + unit + " (código " + code + ").\n" +
+            "Problema: " + problem + "\n" +
+            "Marca/modelo: " + ($("mr-brand").value.trim() || "—") + " / " + ($("mr-model").value.trim() || "—") + "\n" +
+            "Solicitado por: " + requester;
+          var ores = await sb.from("tasks").insert([{
+            title: "Conserto na unidade: " + equip + " (" + code + ")",
+            unit: unit, priority: patch.priority === "urgente" ? "alta" : patch.priority,
+            description: odesc, due_date: onsiteDate, status: "pending", report: "",
+            source: "solicitacao", routine_task_id: null
+          }]).select();
+          if(ores.error || !ores.data || !ores.data[0]){ console.error(ores.error); showToast("Erro ao criar a tarefa do técnico"); btn.disabled = false; btn.textContent = "Salvar"; return; }
+          patch.task_id = String(ores.data[0].id);
+          if(patch.status === "nova"){ patch.status = "em_manutencao"; }
+          await addDailyUnitRemote(onsiteDate, unit, "admin");
+        }
+        var makeTask = !onsite && dest === "interno" && !r.taskId && $("mr-make-task") && $("mr-make-task").checked;
         var newTaskId = null;
         if(makeTask){
           var taskUnit = $("mr-task-unit").value;
@@ -6169,11 +6321,16 @@ var qrcode = function() {
         }
 
         var up = await sb.from("maint_requests").update(patch).eq("id", r.id);
+        if(up.error && /service_type/i.test(String(up.error.message || "") + String(up.error.details || ""))){
+          if(onsite){ showToast("Falta rodar o SQL de atualização no Supabase (supabase_update_consertos.sql)"); btn.disabled = false; btn.textContent = "Salvar"; return; }
+          delete patch.service_type;
+          up = await sb.from("maint_requests").update(patch).eq("id", r.id);
+        }
         if(up.error){ throw up.error; }
         await fetchAll();
         closeModal();
         renderAdmin();
-        showToast(makeTask ? "Salvo e enviado ao técnico" : "Solicitação atualizada");
+        showToast(makeTask || makeOnsiteTask ? "Salvo e enviado ao técnico" : "Solicitação atualizada");
       }catch(e){
         console.error(e);
         showToast("Erro ao salvar");
